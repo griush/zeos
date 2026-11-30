@@ -8,7 +8,9 @@
 #include <mm_address.h>
 #include <sched.h>
 #include <errno.h>
+#include <buffer.h>
 #include <interrupt.h>
+#include <hardware.h>
 
 #define LECTURA 0
 #define ESCRIPTURA 1
@@ -31,7 +33,7 @@ void sys_exit(void)
 {
 	struct task_struct *p = current();
 	unsigned int p_frame = (unsigned int)p >> 12;
-	
+
 	page_table_entry *pdir = get_DIR(p);
 	page_table_entry *sys_pt = get_PT(p);
 
@@ -206,37 +208,36 @@ int sys_read(void *params)
 	if (p.maxchars == 0)
 		return 0;
 
-	int done = 0;
 	int in_queue = 0;
 	char kbuf[BUFFER_LEN];
 
 	while (done < p.maxchars) {
-		/* Solo consumimos del buffer si nadie esperaba antes que nosotros,
-		 * o si somo el proceso que acaba de despertar de la cabeza de la cola*/
+		/* check buffer + enqueue + block must not race with kbd/timer IRQs */
+		__cli();
 		if (list_empty(&kbd_queue) || in_queue) {
 			int n = 0;
-			while (!buffer_empty(&kbd_buffer) && (done < n) < p.maxchars && n < BUFFER_LEN) {
+			while (!buffer_empty(&kbd_buffer) && (done + n) < p.maxchars && n < BUFFER_LEN) {
 				kbuf[n++] = read_buffer(&kbd_buffer);
-				
 			}
 			if (n > 0) {
 				copy_to_user(kbuf, p.b + done, n);
 				done += n;
 			}
-			if (done >= p.maxchars)
+			if (done >= p.maxchars) {
+				__sti();
 				break;
+			}
 		}
-		/* Faltan caracteres: bloquear proceso respetando orden FIFO */
 		current()->pending_chars = p.maxchars - done;
 		current()->state = ST_BLOCKED;
 		if (in_queue) {
-			/* Si despertamos antes de tiempo por llenado de kdb_buffer, mantenemos prioridad*/
 			list_add(&current()->list, &kbd_queue);
 		} else {
 			list_add_tail(&current()->list, &kbd_queue);
 			in_queue = 1;
 		}
 		sched_next_rr();
+		__sti();
 	}
 	return done;
 }

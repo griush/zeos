@@ -3,6 +3,7 @@
  */
 #include "include/buffer.h"
 #include <types.h>
+#include <list.h>
 #include <interrupt.h>
 #include <segment.h>
 #include <hardware.h>
@@ -192,20 +193,23 @@ void keyboard_routine(void)
 
 	unsigned char c = char_map[ch & 0x7f];
 	if (c != '\0') {
+		/* key lost if buffer full: don't charge it to any waiter */
+		if (buffer_full(&kbd_buffer))
+			return;
 		write_buffer(&kbd_buffer, c);
 
 		if (!list_empty(&kbd_queue)) {
 			struct list_head *first_node = list_first(&kbd_queue);
 			struct task_struct *first_task = list_entry(first_node, struct task_struct, list);
-			
+
 			first_task->pending_chars--;
 			if (first_task->pending_chars == 0 || buffer_full(&kbd_buffer)) {
 				list_del(first_node);
 				first_task->state = ST_READY;
-				list_add_tail(&first_node, &ready_queue);
+				list_add_tail(first_node, &ready_queue);
 			}
 		}
-		
+
 #if BUFFER_DBG
 		if (buffer_full(&kbd_buffer)) {
 			printk("kbd buffer full\n");

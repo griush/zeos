@@ -23,8 +23,8 @@ void cpu_idle(void)
 	__sti();
 	while(1)
 	{
-		char *b = "idle process\n";
-		sys_write_console(b, 13);
+		//char *b = "idle process\n";
+		//sys_write_console(b, 13);
 	;
 	}
 }
@@ -151,6 +151,9 @@ void update_process_state_rr(struct task_struct *t, struct list_head *dst_queue)
 	}
 	if (dst_queue == &ready_queue)
 	{
+		/* a blocked task lives in another queue: never requeue it here */
+		if (t->state == ST_BLOCKED)
+			return;
 		t->state = ST_READY;
 		list_add_tail(&t->list, dst_queue);
 		return;

@@ -28,11 +28,8 @@ int __attribute__ ((__section__(".text.main")))
 	print(buf);
 	print("\n");
 
-	/* -------------------------------------------------------------
-	 * PRUEBA 1: Lectura síncrona bloqueante (5 teclas)
-	 * ------------------------------------------------------------- */
 	print("\n[PRUEBA 1] Escribe 5 caracteres por teclado para continuar:\n");
-	
+
 	char read_buf[32];
 	int bytes_leidos = read(read_buf, 5);
 
@@ -44,11 +41,8 @@ int __attribute__ ((__section__(".text.main")))
 		print("Error en sys_read\n");
 	}
 
-	/* -------------------------------------------------------------
-	 * PRUEBA 2: Concurrencia de lectura con fork() (Orden FIFO)
-	 * ------------------------------------------------------------- */
 	print("\n[PRUEBA 2] Ejecutando fork()...\n");
-	
+
 	int pid = fork();
 	if (pid < 0) {
 		print("Error al ejecutar fork()\n");

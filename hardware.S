@@ -159,6 +159,12 @@ ENTRY(__sti)
     sti
     ret
 
+// Intrinsic for cli
+// void __cli(void)
+ENTRY(__cli)
+    cli
+    ret
+
 // Calculates the address of current task_union
 // union task_union *current()
 ENTRY(current)

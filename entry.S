@@ -82,9 +82,9 @@ ENTRY(pagefault_handler)
 
 ENTRY(timer_handler)
       SAVE_ALL
+      EOI                       /* before the call: timer_routine may switch away */
       call timer_routine
 ENTRY(ret_from_fork)
-      EOI
       RESTORE_ALL
       iret
 

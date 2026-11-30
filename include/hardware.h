@@ -51,6 +51,7 @@ int read_cr0();
 void write_cr0(int value);
 
 void __sti(void);
+void __cli(void);
 
 struct task_struct * current();
 
