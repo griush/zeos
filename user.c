@@ -49,7 +49,6 @@ int __attribute__ ((__section__(".text.main")))
 	}
 
 	if (pid == 0) {
-		/* --- PROCESO HIJO --- */
 		print("[HIJO] Esperando 3 teclas...\n");
 		char child_buf[10];
 		int ret_hijo = read(child_buf, 3);
@@ -60,7 +59,6 @@ int __attribute__ ((__section__(".text.main")))
 		}
 		exit();
 	} else {
-		/* --- PROCESO PADRE --- */
 		print("[PADRE] Esperando 3 teclas...\n");
 		char parent_buf[10];
 		int ret_padre = read(parent_buf, 3);
@@ -70,6 +68,12 @@ int __attribute__ ((__section__(".text.main")))
 			print("\n[PADRE] Finalizando...\n");
 		}
 	}
+
+	print("[PRUEBA 3] Type long buffer (70 chars): ");
+	char rd_buf2[70];
+	int b = read(rd_buf2, 70);
+	write(1, rd_buf2, b);
+	print("\n");
 
 	while(1) {
 		/* Bucle infinito final */
