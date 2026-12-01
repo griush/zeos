@@ -14,6 +14,7 @@ extern Register idtR;
 
 extern struct buffer kbd_buffer;
 extern struct list_head kbd_queue;
+extern struct task_struct *kbd_owner;
 
 void setInterruptHandler(int vector, void (*handler)(), int maxAccessibleFromPL);
 void setTrapHandler(int vector, void (*handler)(), int maxAccessibleFromPL);

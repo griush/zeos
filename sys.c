@@ -212,9 +212,10 @@ int sys_read(void *params)
 	char kbuf[BUFFER_LEN];
 
 	while (done < p.maxchars) {
-		/* check buffer + enqueue + block must not race with kbd/timer IRQs */
 		__cli();
-		if (list_empty(&kbd_queue) || in_queue) {
+		if (kbd_owner == current())
+			kbd_owner = NULL;
+		if ((list_empty(&kbd_queue) && kbd_owner == NULL) || in_queue) {
 			int n = 0;
 			while (!buffer_empty(&kbd_buffer) && (done + n) < p.maxchars && n < BUFFER_LEN) {
 				kbuf[n++] = read_buffer(&kbd_buffer);

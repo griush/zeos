@@ -35,6 +35,7 @@ char char_map[] =
 
 struct buffer kbd_buffer;
 struct list_head kbd_queue;
+struct task_struct *kbd_owner = NULL;
 
 /*
  * handlers below defined in entry.S
@@ -207,6 +208,7 @@ void keyboard_routine(void)
 				list_del(first_node);
 				first_task->state = ST_READY;
 				list_add_tail(first_node, &ready_queue);
+				kbd_owner = first_task;
 			}
 		}
 
