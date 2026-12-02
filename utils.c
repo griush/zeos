@@ -2,6 +2,8 @@
 #include <types.h>
 
 #include <mm_address.h>
+#include <mm.h>
+#include <sched.h>
 
 void copy_data(void *start, void *dest, int size)
 {
@@ -81,6 +83,18 @@ int access_ok(int type, const void * addr, unsigned long size)
       if ((addr_ini>=PAG_LOG_INIT_DATA)&&
           (addr_fin<=(PAG_LOG_INIT_DATA+NUM_PAG_CODE+NUM_PAG_DATA)))
           return 1;
+  }
+
+  /* heap: every page of the block must be inside the heap and malloc'd */
+  if (size > 0 &&
+      addr_ini >= PAG_LOG_INIT_DATA + HEAP_FIRST_PAG &&
+      (((unsigned long)addr + size - 1) >> 12) < PAG_LOG_INIT_DATA + HEAP_LAST_PAG)
+  {
+    page_table_entry *usr_pt = get_user_PT(current());
+    unsigned long pag;
+    for (pag = addr_ini; pag <= (((unsigned long)addr + size - 1) >> 12); pag++)
+      if (!usr_pt[pag - PAG_LOG_INIT_DATA].bits.present) return 0;
+    return 1;
   }
   return 0;
 }

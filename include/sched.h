@@ -64,4 +64,6 @@ page_table_entry * get_PT (struct task_struct *t) ;
 
 page_table_entry * get_DIR (struct task_struct *t) ;
 
+page_table_entry * get_user_PT (struct task_struct *t) ;
+
 #endif  /* __SCHED_H__ */

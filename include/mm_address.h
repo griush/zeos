@@ -8,6 +8,10 @@
 #define NUM_PAG_DATA 20
 #define PAGE_SIZE 0x1000
 
+/* Heap: free slots of the user page table after data+code (malloc/free) */
+#define HEAP_FIRST_PAG (NUM_PAG_DATA+NUM_PAG_CODE) /* index in user PT */
+#define HEAP_LAST_PAG  TOTAL_PAGES                 /* exclusive */
+
 /* Memory distribution */
 /***********************/
 

@@ -25,5 +25,7 @@ int  read(char *b, int maxchars);
 int  write (int fd, const char *buffer, int size);
 int  gettime(void);
 int  getpid(void);
+void *malloc(int size);
+int  free(void *addr);
 
 #endif  /* __LIBC_H__ */

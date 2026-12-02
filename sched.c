@@ -215,6 +215,12 @@ page_table_entry * get_DIR (struct task_struct *t)
        return t->dir_pages_baseAddr;
 }
 
+/* get_user_PT - Returns the user Page Table (dir entry 1) for task 't' */
+page_table_entry * get_user_PT (struct task_struct *t)
+{
+       return (page_table_entry *)(((unsigned int)(t->dir_pages_baseAddr[1].bits.pbase_addr))<<12);
+}
+
 /* get_PT - Returns the Page Table address for task 't' */
 page_table_entry * get_PT (struct task_struct *t)
 {

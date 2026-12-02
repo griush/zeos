@@ -48,6 +48,11 @@ void sys_exit(void)
 		free_frame(f);
 	}
 
+	/* heap pages (malloc'd and never freed) */
+	for (int i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++)
+		if (usr_pt[i].bits.present)
+			free_frame(get_frame(usr_pt, i));
+
 	/* this is commented, do NOT uncomment,
 	 * it leaks the process' task union but we need the stack
 	 * to return after invalidating the TLB
@@ -64,14 +69,20 @@ void sys_exit(void)
 	sched_next_rr();
 }
 
-// PREGUNTAS FORK:
-// incremento PID?
-// errores
-
 static int next_pid = 2;
 
 /* in entry.S */
 extern void ret_from_fork(void);
+
+/* Copy the current process' user page 'idx' (index in its user PT) into
+ * frame 'f', mapping 'f' temporarily in the system PT to reach it. */
+static void copy_user_page(page_table_entry *sys_pt, int idx, unsigned int f)
+{
+	set_ss_pag(sys_pt, f, f, 0);
+	copy_data((void *)((PAG_LOG_INIT_DATA + idx) << 12),
+	          (void *)(f << 12), PAGE_SIZE);
+	del_ss_pag(sys_pt, f);
+}
 
 int sys_fork(void)
 {
@@ -106,21 +117,43 @@ int sys_fork(void)
 	/* user page table */
 	clear_page_table(child_usr_pt);
 
+	/* heap: one private frame per parent heap page. The amount is not
+	 * fixed, so they go straight into the child's PT; on failure undo all */
+	for (i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++) {
+		if (!parent_usr_pt[i].bits.present)
+			continue;
+		int f = alloc_frame();
+		if (f == -1) {
+			int j;
+			for (j = HEAP_FIRST_PAG; j < i; j++)
+				if (child_usr_pt[j].bits.present)
+					free_frame(get_frame(child_usr_pt, j));
+			del_ss_pag(sys_pt, frames[0]);
+			del_ss_pag(sys_pt, frames[1]);
+			del_ss_pag(sys_pt, frames[2]);
+			set_cr3(parent_dir);            /* flush TLB */
+			for (n = 0; n < 3 + NUM_PAG_DATA; n++)
+				free_frame(frames[n]);
+			return -ENOMEM;
+		}
+		set_ss_pag(child_usr_pt, i, f, 1);
+	}
+
 	/* code: shared with the parent */
 	for (i = 0; i < NUM_PAG_CODE; i++)
-		child_usr_pt[NUM_PAG_DATA + i].entry =
-			parent_usr_pt[NUM_PAG_DATA + i].entry;
+		child_usr_pt[NUM_PAG_DATA + i].entry = parent_usr_pt[NUM_PAG_DATA + i].entry;
 
 	/* data: private copy */
 	for (i = 0; i < NUM_PAG_DATA; i++) {
-		int f = frames[3 + i];
-		set_ss_pag(child_usr_pt, i, f, 1);
-
-		set_ss_pag(sys_pt, f, f, 0);
-		copy_data((void *)((PAG_LOG_INIT_DATA + i) << 12),
-		          (void *)(f << 12), PAGE_SIZE);
-		del_ss_pag(sys_pt, f);
+		set_ss_pag(child_usr_pt, i, frames[3 + i], 1);
+		copy_user_page(sys_pt, i, frames[3 + i]);
 	}
+
+	/* heap: private copy */
+	for (i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++)
+		if (child_usr_pt[i].bits.present)
+			copy_user_page(sys_pt, i, get_frame(child_usr_pt, i));
+
 	set_cr3(parent_dir);                            /* flush TLB */
 
 	/* directory */
@@ -251,4 +284,76 @@ int sys_gettime(void)
 int sys_getpid(void)
 {
 	return current()->PID;
+}
+
+struct malloc_params {
+	int size;
+};
+
+/* One whole page per call: anything past 'size' in the page is wasted. */
+int sys_malloc(void *params)
+{
+	struct malloc_params p;
+	int idx;
+
+	if (!access_ok(VERIFY_READ, params, sizeof(p)))
+		return -EFAULT;
+	copy_from_user(params, &p, sizeof(p));
+
+	if (p.size <= 0 || p.size > PAGE_SIZE)
+		return -EINVAL;
+
+	page_table_entry *usr_pt = get_user_PT(current());
+
+	for (idx = HEAP_FIRST_PAG; idx < HEAP_LAST_PAG; idx++)
+		if (!usr_pt[idx].bits.present)
+			break;
+	if (idx == HEAP_LAST_PAG)
+		return -ENOMEM;
+
+	int frame = alloc_frame();
+	if (frame == -1)
+		return -ENOMEM;
+
+	set_ss_pag(usr_pt, idx, frame, 1);
+
+	DWord *page = (DWord *)((PAG_LOG_INIT_DATA + idx) << 12);
+	for (int i = 0; i < PAGE_SIZE / sizeof(DWord); i++)
+		page[i] = 0;
+
+	return (int)page;
+}
+
+struct free_params {
+	void *addr;
+};
+
+int sys_free(void *params)
+{
+	struct free_params p;
+
+	if (!access_ok(VERIFY_READ, params, sizeof(p)))
+		return -EFAULT;
+	copy_from_user(params, &p, sizeof(p));
+
+	unsigned int addr = (unsigned int)p.addr;
+
+	/* only page-aligned addresses inside the heap that malloc returned */
+	if (addr & (PAGE_SIZE - 1))
+		return -EINVAL;
+	if (addr < (PAG_LOG_INIT_DATA + HEAP_FIRST_PAG) << 12 ||
+	    addr >= (PAG_LOG_INIT_DATA + HEAP_LAST_PAG) << 12)
+		return -EINVAL;
+
+	unsigned int idx = (addr >> 12) - PAG_LOG_INIT_DATA;
+	page_table_entry *usr_pt = get_user_PT(current());
+
+	if (!usr_pt[idx].bits.present)
+		return -EINVAL;
+
+	free_frame(get_frame(usr_pt, idx));
+	del_ss_pag(usr_pt, idx);
+	set_cr3(get_DIR(current()));    /* entry was present: flush TLB */
+
+	return 0;
 }

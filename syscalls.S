@@ -110,3 +110,41 @@ ENTRY(getpid)
 getpid_end:
 	popl %ebp
 	ret
+
+ENTRY(malloc)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+ 
+	leal 8(%ebp), %ebx
+	movl $5, %eax           /* sys_malloc */
+	int $0x93
+ 
+	popl %ebx
+	cmpl $0, %eax
+	jge malloc_end
+	negl %eax
+	movl %eax, errno
+	movl $0, %eax           /* NULL on error */
+malloc_end:
+	popl %ebp
+	ret
+
+ENTRY(free)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+ 
+	leal 8(%ebp), %ebx
+	movl $6, %eax           /* sys_free */
+	int $0x93
+ 
+	popl %ebx
+	cmpl $0, %eax
+	jge free_end
+	negl %eax
+	movl %eax, errno
+	movl $-1, %eax
+free_end:
+	popl %ebp
+	ret
