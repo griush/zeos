@@ -1,5 +1,5 @@
 /*
- * io.c - 
+ * io.c -
  */
 
 #include <io.h>
@@ -20,10 +20,8 @@
 
 Byte x, y=19;
 
-/* Atributo de color dinámico (inicializado a 0x0200: verde sobre negro) */
 Word current_color = 0x0200;
 
-/* Estados de la maquina de estados ANSI */
 #define STATE_NORMAL  0
 #define STATE_ESC     1
 #define STATE_ARG     2
@@ -68,21 +66,20 @@ void printc(char c)
 
   switch (scr_state) {
     case STATE_NORMAL:
-      if (c == '\033') {          /* Carácter de Escape (ASCII 27 / 0x1B) */
+      if (c == '\033') {
         scr_state = STATE_ESC;
       }
       else if (c == '\n') {
         newline();
       }
-      else if (c == '\b') {     /* Borrar carácter en la posición actual */
+      else if (c == '\b') {
         delete_char_at(x, y);
       }
       else {
-        /* Imprimir carácter con el color activo */
         Word ch = (Word) (c & 0x00FF) | (current_color & 0xFF00);
         Word *screen = (Word *)SCREEN_BASE;
         screen[y * NUM_COLUMNS + x] = ch;
-        
+
         if (++x >= NUM_COLUMNS)
           newline();
       }
@@ -90,7 +87,7 @@ void printc(char c)
 
     case STATE_ESC:
       if (c == '[') {
-        scr_state = STATE_ARG;  /* Inicio de secuencia \033[ */
+        scr_state = STATE_ARG;
         arg1 = 0;
         arg2 = 0;
         current_arg = 1;
@@ -101,7 +98,6 @@ void printc(char c)
 
     case STATE_ARG:
       if (c >= '0' && c <= '9') {
-        /* Acumular números de los argumentos */
         if (current_arg == 1) arg1 = arg1 * 10 + (c - '0');
         else arg2 = arg2 * 10 + (c - '0');
       }
