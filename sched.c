@@ -7,6 +7,7 @@
 #include <mm.h>
 #include <io.h>
 #include <hardware.h>
+#include <interrupt.h>
 #include <list.h>
 
 char initial_stack[KERNEL_STACK_SIZE] __attribute__ ((aligned(4096))); // Space for the initial system stack
@@ -151,10 +152,15 @@ void update_process_state_rr(struct task_struct *t, struct list_head *dst_queue)
 	}
 	if (dst_queue == &ready_queue)
 	{
-		/* a blocked task lives in another queue: never requeue it here */
 		if (t->state == ST_BLOCKED)
 			return;
 		t->state = ST_READY;
+		list_add_tail(&t->list, dst_queue);
+		return;
+	}
+	if (dst_queue == &kbd_queue)
+	{
+		t->state = ST_BLOCKED;
 		list_add_tail(&t->list, dst_queue);
 		return;
 	}

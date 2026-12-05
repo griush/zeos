@@ -1,72 +1,69 @@
 /*
  * sys.c - Syscalls implementation
  */
+#include "include/buffer.h"
+#include <buffer.h>
 #include <devices.h>
-#include <utils.h>
+#include <errno.h>
+#include <hardware.h>
+#include <interrupt.h>
 #include <io.h>
 #include <mm.h>
 #include <mm_address.h>
 #include <sched.h>
-#include <errno.h>
-#include <buffer.h>
-#include <interrupt.h>
-#include <hardware.h>
+#include <utils.h>
 
 #define LECTURA 0
 #define ESCRIPTURA 1
 
 int zeos_ticks;
 
-int check_fd(int fd, int permissions)
-{
-  if (fd!=1) return -EBADF;
-  if (permissions!=ESCRIPTURA) return -EACCES;
+int check_fd(int fd, int permissions) {
+  if (fd != 1)
+    return -EBADF;
+  if (permissions != ESCRIPTURA)
+    return -EACCES;
   return 0;
 }
 
-int sys_ni_syscall()
-{
-	return -ENOSYS;
-}
+int sys_ni_syscall() { return -ENOSYS; }
 
-void sys_exit(void)
-{
-	struct task_struct *p = current();
-	unsigned int p_frame = (unsigned int)p >> 12;
+void sys_exit(void) {
+  struct task_struct *p = current();
+  unsigned int p_frame = (unsigned int)p >> 12;
 
-	page_table_entry *pdir = get_DIR(p);
-	page_table_entry *sys_pt = get_PT(p);
+  page_table_entry *pdir = get_DIR(p);
+  page_table_entry *sys_pt = get_PT(p);
 
-	unsigned int dir_frame = (unsigned int)pdir >> 12;
-	unsigned int usr_pt_frame = (unsigned int)pdir[1].bits.pbase_addr;
+  unsigned int dir_frame = (unsigned int)pdir >> 12;
+  unsigned int usr_pt_frame = (unsigned int)pdir[1].bits.pbase_addr;
 
-	page_table_entry *usr_pt = (page_table_entry *)(usr_pt_frame << 12);
+  page_table_entry *usr_pt = (page_table_entry *)(usr_pt_frame << 12);
 
-	for (int i = 0; i < NUM_PAG_DATA; i++)
-	{
-		unsigned int f = get_frame(usr_pt, i);
-		free_frame(f);
-	}
+  for (int i = 0; i < NUM_PAG_DATA; i++) {
+    unsigned int f = get_frame(usr_pt, i);
+    free_frame(f);
+  }
 
-	/* heap pages (malloc'd and never freed) */
-	for (int i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++)
-		if (usr_pt[i].bits.present)
-			free_frame(get_frame(usr_pt, i));
+  /* heap pages (malloc'd and never freed) */
+  for (int i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++)
+    if (usr_pt[i].bits.present)
+      free_frame(get_frame(usr_pt, i));
 
-	/* this is commented, do NOT uncomment,
-	 * it leaks the process' task union but we need the stack
-	 * to return after invalidating the TLB
-	 * it's the OS resposability to fix the leak in another moment
-	 */
-	// del_ss_pag(sys_pt, p_frame);
-	del_ss_pag(sys_pt, dir_frame);
-	del_ss_pag(sys_pt, usr_pt_frame);
-	free_frame(p_frame);
-	free_frame(dir_frame);
-	free_frame(usr_pt_frame);
+  /* this is commented, do NOT uncomment,
+   * it leaks the process' task union but we need the stack
+   * to return after invalidating the TLB
+   * it's the OS resposability to fix the leak in another moment
+   */
+  // del_ss_pag(sys_pt, p_frame);
+  del_ss_pag(sys_pt, dir_frame);
+  del_ss_pag(sys_pt, usr_pt_frame);
+  free_frame(p_frame);
+  free_frame(dir_frame);
+  free_frame(usr_pt_frame);
 
-	/* force scheduler */
-	sched_next_rr();
+  /* force scheduler */
+  sched_next_rr();
 }
 
 static int next_pid = 2;
@@ -76,284 +73,281 @@ extern void ret_from_fork(void);
 
 /* Copy the current process' user page 'idx' (index in its user PT) into
  * frame 'f', mapping 'f' temporarily in the system PT to reach it. */
-static void copy_user_page(page_table_entry *sys_pt, int idx, unsigned int f)
-{
-	set_ss_pag(sys_pt, f, f, 0);
-	copy_data((void *)((PAG_LOG_INIT_DATA + idx) << 12),
-	          (void *)(f << 12), PAGE_SIZE);
-	del_ss_pag(sys_pt, f);
+static void copy_user_page(page_table_entry *sys_pt, int idx, unsigned int f) {
+  set_ss_pag(sys_pt, f, f, 0);
+  copy_data((void *)((PAG_LOG_INIT_DATA + idx) << 12), (void *)(f << 12),
+            PAGE_SIZE);
+  del_ss_pag(sys_pt, f);
 }
 
-int sys_fork(void)
-{
-	struct task_struct *parent = current();
-	page_table_entry *parent_dir = get_DIR(parent);
-	page_table_entry *sys_pt = get_PT(parent);
-	unsigned int sys_pt_frame = parent_dir[0].bits.pbase_addr;
-	page_table_entry *parent_usr_pt =
-		(page_table_entry *)((unsigned int)parent_dir[1].bits.pbase_addr << 12);
+int sys_fork(void) {
+  struct task_struct *parent = current();
+  page_table_entry *parent_dir = get_DIR(parent);
+  page_table_entry *sys_pt = get_PT(parent);
+  unsigned int sys_pt_frame = parent_dir[0].bits.pbase_addr;
+  page_table_entry *parent_usr_pt =
+      (page_table_entry *)((unsigned int)parent_dir[1].bits.pbase_addr << 12);
 
-	/* 0 = task_union, 1 = dir, 2 = user PT, 3.. = data pages */
-	int frames[3 + NUM_PAG_DATA];
-	int i, n;
+  /* 0 = task_union, 1 = dir, 2 = user PT, 3.. = data pages */
+  int frames[3 + NUM_PAG_DATA];
+  int i, n;
 
-	/* reserve everything, roll back on failure */
-	for (n = 0; n < 3 + NUM_PAG_DATA; n++) {
-		frames[n] = alloc_frame();
-		if (frames[n] == -1) {
-			while (--n >= 0) free_frame(frames[n]);
-			return -ENOMEM;
-		}
-	}
+  /* reserve everything, roll back on failure */
+  for (n = 0; n < 3 + NUM_PAG_DATA; n++) {
+    frames[n] = alloc_frame();
+    if (frames[n] == -1) {
+      while (--n >= 0)
+        free_frame(frames[n]);
+      return -ENOMEM;
+    }
+  }
 
-	union task_union *child = (union task_union *)(frames[0] << 12);
-	page_table_entry *child_dir = (page_table_entry *)(frames[1] << 12);
-	page_table_entry *child_usr_pt = (page_table_entry *)(frames[2] << 12);
+  union task_union *child = (union task_union *)(frames[0] << 12);
+  page_table_entry *child_dir = (page_table_entry *)(frames[1] << 12);
+  page_table_entry *child_usr_pt = (page_table_entry *)(frames[2] << 12);
 
-	set_ss_pag(sys_pt, frames[0], frames[0], 0);
-	set_ss_pag(sys_pt, frames[1], frames[1], 0);
-	set_ss_pag(sys_pt, frames[2], frames[2], 0);
+  set_ss_pag(sys_pt, frames[0], frames[0], 0);
+  set_ss_pag(sys_pt, frames[1], frames[1], 0);
+  set_ss_pag(sys_pt, frames[2], frames[2], 0);
 
-	/* user page table */
-	clear_page_table(child_usr_pt);
+  /* user page table */
+  clear_page_table(child_usr_pt);
 
-	/* heap: one private frame per parent heap page. The amount is not
-	 * fixed, so they go straight into the child's PT; on failure undo all */
-	for (i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++) {
-		if (!parent_usr_pt[i].bits.present)
-			continue;
-		int f = alloc_frame();
-		if (f == -1) {
-			int j;
-			for (j = HEAP_FIRST_PAG; j < i; j++)
-				if (child_usr_pt[j].bits.present)
-					free_frame(get_frame(child_usr_pt, j));
-			del_ss_pag(sys_pt, frames[0]);
-			del_ss_pag(sys_pt, frames[1]);
-			del_ss_pag(sys_pt, frames[2]);
-			set_cr3(parent_dir);            /* flush TLB */
-			for (n = 0; n < 3 + NUM_PAG_DATA; n++)
-				free_frame(frames[n]);
-			return -ENOMEM;
-		}
-		set_ss_pag(child_usr_pt, i, f, 1);
-	}
+  /* heap: one private frame per parent heap page. The amount is not
+   * fixed, so they go straight into the child's PT; on failure undo all */
+  for (i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++) {
+    if (!parent_usr_pt[i].bits.present)
+      continue;
+    int f = alloc_frame();
+    if (f == -1) {
+      int j;
+      for (j = HEAP_FIRST_PAG; j < i; j++)
+        if (child_usr_pt[j].bits.present)
+          free_frame(get_frame(child_usr_pt, j));
+      del_ss_pag(sys_pt, frames[0]);
+      del_ss_pag(sys_pt, frames[1]);
+      del_ss_pag(sys_pt, frames[2]);
+      set_cr3(parent_dir); /* flush TLB */
+      for (n = 0; n < 3 + NUM_PAG_DATA; n++)
+        free_frame(frames[n]);
+      return -ENOMEM;
+    }
+    set_ss_pag(child_usr_pt, i, f, 1);
+  }
 
-	/* code: shared with the parent */
-	for (i = 0; i < NUM_PAG_CODE; i++)
-		child_usr_pt[NUM_PAG_DATA + i].entry = parent_usr_pt[NUM_PAG_DATA + i].entry;
+  /* code: shared with the parent */
+  for (i = 0; i < NUM_PAG_CODE; i++)
+    child_usr_pt[NUM_PAG_DATA + i].entry =
+        parent_usr_pt[NUM_PAG_DATA + i].entry;
 
-	/* data: private copy */
-	for (i = 0; i < NUM_PAG_DATA; i++) {
-		set_ss_pag(child_usr_pt, i, frames[3 + i], 1);
-		copy_user_page(sys_pt, i, frames[3 + i]);
-	}
+  /* data: private copy */
+  for (i = 0; i < NUM_PAG_DATA; i++) {
+    set_ss_pag(child_usr_pt, i, frames[3 + i], 1);
+    copy_user_page(sys_pt, i, frames[3 + i]);
+  }
 
-	/* heap: private copy */
-	for (i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++)
-		if (child_usr_pt[i].bits.present)
-			copy_user_page(sys_pt, i, get_frame(child_usr_pt, i));
+  /* heap: private copy */
+  for (i = HEAP_FIRST_PAG; i < HEAP_LAST_PAG; i++)
+    if (child_usr_pt[i].bits.present)
+      copy_user_page(sys_pt, i, get_frame(child_usr_pt, i));
 
-	set_cr3(parent_dir);                            /* flush TLB */
+  set_cr3(parent_dir); /* flush TLB */
 
-	/* directory */
-	clear_page_table(child_dir);
-	set_ss_pag(child_dir, 0, sys_pt_frame, 0);
-	set_ss_pag(child_dir, 1, frames[2], 1);
+  /* directory */
+  clear_page_table(child_dir);
+  set_ss_pag(child_dir, 0, sys_pt_frame, 0);
+  set_ss_pag(child_dir, 1, frames[2], 1);
 
-	/* setup PCB */
-	copy_data(parent, child, sizeof(union task_union));
+  /* setup PCB */
+  copy_data(parent, child, sizeof(union task_union));
 
-	child->task.PID = next_pid++;
-	child->task.quantum = parent->quantum;
-	child->task.state = ST_READY;
-	child->task.pending_chars = 0;
-	child->task.dir_pages_baseAddr = child_dir;
+  child->task.PID = next_pid++;
+  child->task.quantum = parent->quantum;
+  child->task.state = ST_READY;
+  child->task.pending_chars = 0;
+  child->task.dir_pages_baseAddr = child_dir;
 
-	child->stack[KERNEL_STACK_SIZE - 10] = 0;                       /* eax = 0 */
-	child->stack[KERNEL_STACK_SIZE - 17] = (DWord)ret_from_fork;    /* ret addr */
-	child->stack[KERNEL_STACK_SIZE - 18] = 0;                       /* fake ebp */
-	child->task.kernel_esp = (DWord)&child->stack[KERNEL_STACK_SIZE - 18];
+  child->stack[KERNEL_STACK_SIZE - 10] = 0;                    /* eax = 0 */
+  child->stack[KERNEL_STACK_SIZE - 17] = (DWord)ret_from_fork; /* ret addr */
+  child->stack[KERNEL_STACK_SIZE - 18] = 0;                    /* fake ebp */
+  child->task.kernel_esp = (DWord)&child->stack[KERNEL_STACK_SIZE - 18];
 
-	/* schedule it */
-	list_add_tail(&child->task.list, &ready_queue);
+  /* schedule it */
+  list_add_tail(&child->task.list, &ready_queue);
 
-	return child->task.PID;
+  return child->task.PID;
 }
 
 struct write_params {
-	int fd;
-	char *buffer;
-	int size;
+  int fd;
+  char *buffer;
+  int size;
 };
 
-int sys_write(void *params)
-{
-	struct write_params p;
-	int done = 0;
+int sys_write(void *params) {
+  struct write_params p;
+  int done = 0;
 
-	if (!access_ok(VERIFY_READ, params, sizeof(p)))
-		return -EFAULT;
-	copy_from_user(params, &p, sizeof(p));
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
 
-	int cfd = check_fd(p.fd, ESCRIPTURA);
-	if (cfd != 0)
-		return cfd;
+  int cfd = check_fd(p.fd, ESCRIPTURA);
+  if (cfd != 0)
+    return cfd;
 
-	if (p.buffer == 0)
-		return -EFAULT; /* bad buffer */
-	if (p.size < 0)
-		return -EINVAL; /* bad write size */
-	if (!access_ok(VERIFY_READ, p.buffer, p.size))
-		return -EFAULT;
+  if (p.buffer == 0)
+    return -EFAULT; /* bad buffer */
+  if (p.size < 0)
+    return -EINVAL; /* bad write size */
+  if (!access_ok(VERIFY_READ, p.buffer, p.size))
+    return -EFAULT;
 
-	char s_buff[256];
-	while (done < p.size) {
-		int n = p.size - done;
-		if (n > 256) n = 256;
-		copy_from_user(p.buffer + done, s_buff, n);
-		sys_write_console(s_buff, n);
-		done += n;
-	}
-	return done;
+  char s_buff[256];
+  while (done < p.size) {
+    int n = p.size - done;
+    if (n > 256)
+      n = 256;
+    copy_from_user(p.buffer + done, s_buff, n);
+    sys_write_console(s_buff, n);
+    done += n;
+  }
+  return done;
 }
 
 struct read_params {
-	char *b;
-	int maxchars;
+  char *b;
+  int maxchars;
 };
 
-int sys_read(void *params)
-{
-	struct read_params p;
-	int done = 0;
+int sys_read(void *params) {
+  struct read_params p;
+  int done = 0;
 
-	if (!access_ok(VERIFY_READ, params, sizeof(p)))
-		return -EFAULT;
-	copy_from_user(params, &p, sizeof(p));
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
 
-	if (p.b == NULL)
-		return -EFAULT; /* bad buffer */
-	if (p.maxchars < 0)
-		return -EINVAL; /* bad read size */
-	if (!access_ok(VERIFY_WRITE, p.b, p.maxchars))
-		return -EFAULT;
-	if (p.maxchars == 0)
-		return 0;
+  if (p.b == NULL)
+    return -EFAULT; /* bad buffer */
+  if (p.maxchars < 0)
+    return -EINVAL; /* bad read size */
+  if (!access_ok(VERIFY_WRITE, p.b, p.maxchars))
+    return -EFAULT;
+  if (p.maxchars == 0)
+    return 0;
 
-	int in_queue = 0;
-	char kbuf[BUFFER_LEN];
+  char kbuf[BUFFER_LEN];
 
-	while (done < p.maxchars) {
-		__cli();
-		if (kbd_owner == current())
-			kbd_owner = NULL;
-		if ((list_empty(&kbd_queue) && kbd_owner == NULL) || in_queue) {
-			int n = 0;
-			while (!buffer_empty(&kbd_buffer) && (done + n) < p.maxchars && n < BUFFER_LEN) {
-				kbuf[n++] = read_buffer(&kbd_buffer);
-			}
-			if (n > 0) {
-				copy_to_user(kbuf, p.b + done, n);
-				done += n;
-			}
-			if (done >= p.maxchars) {
-				__sti();
-				break;
-			}
-		}
-		current()->pending_chars = p.maxchars - done;
-		current()->state = ST_BLOCKED;
-		if (in_queue) {
-			list_add(&current()->list, &kbd_queue);
-		} else {
-			list_add_tail(&current()->list, &kbd_queue);
-			in_queue = 1;
-		}
-		sched_next_rr();
-		__sti();
-	}
-	return done;
+  if (kbd_owner == NULL) { /* == kbd_queue is empty */
+    kbd_owner = current();
+  } else { /* someone else taking chars */
+    current()->state = ST_BLOCKED;
+    list_add_tail(&current()->list, &kbd_queue);
+    sched_next_rr();
+  }
+
+  while (done < p.maxchars) {
+    if (buffer_empty(&kbd_buffer)) {
+      /* keyboard_routine wakes it */
+      current()->state = ST_BLOCKED;
+      list_add(&current()->list, &kbd_queue);
+      sched_next_rr();
+      continue;
+    }
+
+    int n = 0;
+    while (!buffer_empty(&kbd_buffer) && (done + n) < p.maxchars &&
+           n < BUFFER_LEN) {
+      kbuf[n++] = read_buffer(&kbd_buffer);
+    }
+    copy_to_user(kbuf, p.b + done, n);
+    done += n;
+  }
+
+  /* hand the keyboard to the next reader, if any */
+  if (!list_empty(&kbd_queue)) {
+    struct list_head *first_node = list_first(&kbd_queue);
+    struct task_struct *next_task = list_entry(first_node, struct task_struct, list);
+    kbd_owner = next_task;
+    list_del(first_node);
+    next_task->state = ST_READY;
+    list_add_tail(&next_task->list, &ready_queue);
+  } else {
+    kbd_owner = NULL;
+  }
+  return done;
 }
 
-int sys_gettime(void)
-{
-	return zeos_ticks;
-}
+int sys_gettime(void) { return zeos_ticks; }
 
-int sys_getpid(void)
-{
-	return current()->PID;
-}
+int sys_getpid(void) { return current()->PID; }
 
 struct malloc_params {
-	int size;
+  int size;
 };
 
-/* One whole page per call: anything past 'size' in the page is wasted. */
-int sys_malloc(void *params)
-{
-	struct malloc_params p;
-	int idx;
+int sys_malloc(void *params) {
+  struct malloc_params p;
+  int idx;
 
-	if (!access_ok(VERIFY_READ, params, sizeof(p)))
-		return -EFAULT;
-	copy_from_user(params, &p, sizeof(p));
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
 
-	if (p.size <= 0 || p.size > PAGE_SIZE)
-		return -EINVAL;
+  if (p.size <= 0 || p.size > PAGE_SIZE)
+    return -EINVAL;
 
-	page_table_entry *usr_pt = get_user_PT(current());
+  page_table_entry *usr_pt = get_user_PT(current());
 
-	for (idx = HEAP_FIRST_PAG; idx < HEAP_LAST_PAG; idx++)
-		if (!usr_pt[idx].bits.present)
-			break;
-	if (idx == HEAP_LAST_PAG)
-		return -ENOMEM;
+  for (idx = HEAP_FIRST_PAG; idx < HEAP_LAST_PAG; idx++)
+    if (!usr_pt[idx].bits.present)
+      break;
+  if (idx == HEAP_LAST_PAG)
+    return -ENOMEM;
 
-	int frame = alloc_frame();
-	if (frame == -1)
-		return -ENOMEM;
+  int frame = alloc_frame();
+  if (frame == -1)
+    return -ENOMEM;
 
-	set_ss_pag(usr_pt, idx, frame, 1);
+  set_ss_pag(usr_pt, idx, frame, 1);
 
-	DWord *page = (DWord *)((PAG_LOG_INIT_DATA + idx) << 12);
-	for (int i = 0; i < PAGE_SIZE / sizeof(DWord); i++)
-		page[i] = 0;
+  DWord *page = (DWord *)((PAG_LOG_INIT_DATA + idx) << 12);
+  for (int i = 0; i < PAGE_SIZE / sizeof(DWord); i++)
+    page[i] = 0;
 
-	return (int)page;
+  return (int)page;
 }
 
 struct free_params {
-	void *addr;
+  void *addr;
 };
 
-int sys_free(void *params)
-{
-	struct free_params p;
+int sys_free(void *params) {
+  struct free_params p;
 
-	if (!access_ok(VERIFY_READ, params, sizeof(p)))
-		return -EFAULT;
-	copy_from_user(params, &p, sizeof(p));
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
 
-	unsigned int addr = (unsigned int)p.addr;
+  unsigned int addr = (unsigned int)p.addr;
 
-	/* only page-aligned addresses inside the heap that malloc returned */
-	if (addr & (PAGE_SIZE - 1))
-		return -EINVAL;
-	if (addr < (PAG_LOG_INIT_DATA + HEAP_FIRST_PAG) << 12 ||
-	    addr >= (PAG_LOG_INIT_DATA + HEAP_LAST_PAG) << 12)
-		return -EINVAL;
+  /* only page-aligned addresses inside the heap that malloc returned */
+  if (addr & (PAGE_SIZE - 1))
+    return -EINVAL;
+  if (addr < (PAG_LOG_INIT_DATA + HEAP_FIRST_PAG) << 12 ||
+      addr >= (PAG_LOG_INIT_DATA + HEAP_LAST_PAG) << 12)
+    return -EINVAL;
 
-	unsigned int idx = (addr >> 12) - PAG_LOG_INIT_DATA;
-	page_table_entry *usr_pt = get_user_PT(current());
+  unsigned int idx = (addr >> 12) - PAG_LOG_INIT_DATA;
+  page_table_entry *usr_pt = get_user_PT(current());
 
-	if (!usr_pt[idx].bits.present)
-		return -EINVAL;
+  if (!usr_pt[idx].bits.present)
+    return -EINVAL;
 
-	free_frame(get_frame(usr_pt, idx));
-	del_ss_pag(usr_pt, idx);
-	set_cr3(get_DIR(current()));    /* entry was present: flush TLB */
+  free_frame(get_frame(usr_pt, idx));
+  del_ss_pag(usr_pt, idx);
+  set_cr3(get_DIR(current())); /* entry was present: flush TLB */
 
-	return 0;
+  return 0;
 }
