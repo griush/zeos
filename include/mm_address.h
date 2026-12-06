@@ -12,6 +12,10 @@
 #define HEAP_FIRST_PAG (NUM_PAG_DATA+NUM_PAG_CODE) /* index in user PT */
 #define HEAP_LAST_PAG  TOTAL_PAGES                 /* exclusive */
 
+/* user PT index <-> user logical address */
+#define USER_PAG_ADDR(idx)  (((idx) + PAG_LOG_INIT_DATA) << 12)
+#define USER_ADDR_PAG(addr) (((addr) >> 12) - PAG_LOG_INIT_DATA)
+
 /* Memory distribution */
 /***********************/
 
