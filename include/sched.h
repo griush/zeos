@@ -23,6 +23,8 @@ struct task_struct {
 	DWord kernel_esp;
 
 	struct list_head list;
+
+	int pending_chars;	/* chars still needed by a blocked sys_read */
 };
 
 union task_union {

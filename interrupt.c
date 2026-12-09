@@ -188,7 +188,8 @@ void keyboard_routine(void) {
     if (!list_empty(&kbd_queue)) {
       struct list_head *first_node = list_first(&kbd_queue);
       struct task_struct *next_task = list_entry(first_node, struct task_struct, list);
-      if (kbd_owner == next_task) {
+      if (kbd_owner == next_task && (buffer_full(&kbd_buffer) ||
+           buffer_count(&kbd_buffer) >= next_task->pending_chars)) {
         list_del(first_node);
         next_task->state = ST_READY;
         list_add_tail(&next_task->list, &ready_queue);

@@ -38,3 +38,8 @@ char buffer_full(struct buffer *b)
 {
 	return b->len == BUFFER_LEN;
 }
+
+int buffer_count(struct buffer *b)
+{
+	return b->len;
+}

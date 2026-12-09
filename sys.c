@@ -157,6 +157,7 @@ int sys_fork(void) {
   child->task.PID = next_pid++;
   child->task.quantum = parent->quantum;
   child->task.state = ST_READY;
+  child->task.pending_chars = 0;
   child->task.dir_pages_baseAddr = child_dir;
 
   child->stack[KERNEL_STACK_SIZE - 10] = 0;                    /* eax = 0 */
@@ -240,8 +241,9 @@ int sys_read(void *params) {
   }
 
   while (done < p.maxchars) {
-    if (buffer_empty(&kbd_buffer)) {
-      /* keyboard_routine wakes it */
+    if (!buffer_full(&kbd_buffer) &&
+        buffer_count(&kbd_buffer) < p.maxchars - done) {
+      current()->pending_chars = p.maxchars - done;
       current()->state = ST_BLOCKED;
       list_add(&current()->list, &kbd_queue);
       sched_next_rr();
@@ -256,6 +258,8 @@ int sys_read(void *params) {
     copy_to_user(kbuf, p.b + done, n);
     done += n;
   }
+
+  current()->pending_chars = 0;
 
   /* hand the keyboard to the next reader, if any */
   if (!list_empty(&kbd_queue)) {

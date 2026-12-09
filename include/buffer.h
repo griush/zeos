@@ -15,5 +15,6 @@ void write_buffer(struct buffer * b, unsigned char ch);
 
 char buffer_empty(struct buffer *b);
 char buffer_full(struct buffer *b);
+int buffer_count(struct buffer *b);
 
 #endif
