@@ -10,6 +10,19 @@
 #include <mm_address.h>
 
 #define KERNEL_STACK_SIZE	1024
+#define MAX_SEMS		32
+#define USER_SEM_BASE	100000
+
+struct semaphore {
+	int count;
+	int used; 		/* 0 = libre, 1 = ocupado */
+	int owner_tid;	/* TID del thread que lo creó */
+	struct list_head blocked; /* cola de threads bloqueados */
+};
+
+extern struct semaphore user_sems[MAX_SEMS];
+
+void init_sems(void);
 
 enum state_t { ST_RUN, ST_READY, ST_BLOCKED };
 

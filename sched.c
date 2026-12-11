@@ -17,6 +17,8 @@ struct list_head ready_queue;
 struct task_struct *init_task;
 struct task_struct *idle_task;
 
+struct semaphore user_sems[MAX_SEMS];
+
 int global_quantum = 0;
 
 void cpu_idle(void)
@@ -120,6 +122,14 @@ void init_task1(void)
 	init_task = &(init_p->task);
 }
 
+void init_sems(void)
+{
+	int i;
+	for (i = 0; i < MAX_SEMS; i++) {
+		user_sems[i].used = 0;
+		INIT_LIST_HEAD(&user_sems[i].blocked);
+	}
+}
 
 void init_sched()
 {
