@@ -1,89 +1,226 @@
 #include <libc.h>
 
-int s0, s1;
-int suma = 0;
-int err_destroy = 0;
+#define MAX_BULLETS 5
+#define MAX_ENEMIES 5
+#define FRAME_TICKS 30
 
-void print(char *s)
+struct obj {
+	int x, y;
+	int active;
+};
+
+/* Estado compartido entre el hilo de teclado y el principal */
+int player_y = 12;
+int shoot_req = 0;
+int game_over = 0;
+int score = 0;
+
+int sem_mutex;
+int sem_done;
+
+int print(const char *msg)
 {
-	write(1, s, strlen(s));
+	return write(1, msg, strlen(msg));
 }
 
-void hijo_sync(void *arg)
+void gotoxy(int row, int col)
 {
-	int i;
-	for (i = 0; i < 10000; i++);
-	err_destroy = semDestroy(s0); /* Debe fallar (-1): no lo creo el */
-	semSignal(s0);                /* Despierta a main */
-	exit_thread();
+	char s[15];
+	int i = 0;
+
+	s[i++] = '\033';
+	s[i++] = '[';
+	itoa(row, s + i);
+	i += strlen(s + i);
+	s[i++] = ';';
+	itoa(col, s + i);
+	i += strlen(s + i);
+	s[i++] = 'f';
+
+	write(1, s, i);
 }
 
-void hijo_suma(void *arg)
+void draw_char(int row, int col, char *color, char c)
 {
-	int i;
-	for (i = 0; i < 500; i++) {
-		semWait(s1);
-		suma++;
-		semSignal(s1);
+	gotoxy(row, col);
+	print(color);
+	write(1, &c, 1);
+}
+
+void clear_screen(void)
+{
+	char line[6];
+	int r, i;
+
+	for (i = 0; i < 79; i++)
+		line[i] = ' ';
+	line[12] = '\0';
+
+	print("\033[2;0m");
+	for (r = 0; r < 25; r++) {
+		gotoxy(r, 0);
+		print(line);
 	}
-	semSignal(s0);
+}
+
+/* Hilo 1: lee teclas de forma bloqueante */
+void keyboard_thread(void *arg)
+{
+	char c;
+
+	while (!game_over) {
+		if (read(&c, 1) > 0) {
+			semWait(sem_mutex);
+			if (c == 'w' && player_y > 1)
+				player_y--;
+			else if (c == 's' && player_y < 23)
+				player_y++;
+			else if (c == ' ')
+				shoot_req = 1;
+			else if (c == 'q')
+				game_over = 1;
+			semSignal(sem_mutex);
+		}
+	}
+
+	semSignal(sem_done);
 	exit_thread();
 }
 
-int __attribute__ ((__section__(".text.main")))
-  main(void)
+/* Hilo 2 (main): mueve disparos/enemigos, detecta choques y dibuja */
+int __attribute__((__section__(".text.main"))) main(void)
 {
-	char *st1 = malloc(4096) + 4096;
-	char *st2 = malloc(4096) + 4096;
-	int ids[40];
-	int n = 0, i;
+	struct obj bullets[MAX_BULLETS];
+	struct obj *enemies[MAX_ENEMIES];
+	char *kbd_stack = malloc(4096);
+	int prev_y = player_y;
+	int tick = 0, i, j, t;
+	char sc[20];
 
-	/* 1. IDs reservados (< 100000) o inexistentes */
-	if (semWait(0) == -1 && semWait(99999) == -1 &&
-	    semSignal(100000) == -1 && semDestroy(100000) == -1)
-		print("OK 1: IDs invalidos/reservados rechazados\n");
-	else
-		print("FAIL 1\n");
+	for (i = 0; i < MAX_BULLETS; i++)
+		bullets[i].active = 0;
+	for (i = 0; i < MAX_ENEMIES; i++)
+		enemies[i] = NULL;
 
-	/* 2. Creacion (>= 100000), bloqueo/desbloqueo y permiso de semDestroy */
-	s0 = semCreate(0);
-	create_thread(hijo_sync, st1, NULL);
-	semWait(s0);
+	sem_mutex = semCreate(1);
+	sem_done = semCreate(0);
 
-	if (s0 >= 100000 && err_destroy == -1)
-		print("OK 2: semCreate, wait/signal y permiso destroy\n");
-	else
-		print("FAIL 2\n");
+	clear_screen();
+	gotoxy(0, 0);
+	print("\033[15;0mPuntos: 0   [w/s: mover | espacio: disparar | q: salir]");
 
-	/* 3. Exclusion mutua (initial_value = 1) */
-	s1 = semCreate(1);
-	create_thread(hijo_suma, st1, NULL);
-	create_thread(hijo_suma, st2, NULL);
-	semWait(s0);
-	semWait(s0);
+	create_thread(keyboard_thread, kbd_stack + 4096, NULL);
 
-	if (suma == 1000)
-		print("OK 3: exclusion mutua correcta\n");
-	else
-		print("FAIL 3\n");
+	while (1) {
+		t = gettime();
 
-	/* 4. Destruccion valida y uso posterior */
-	if (semDestroy(s1) == 0 && semWait(s1) == -1 && semSignal(s1) == -1 &&
-	    semDestroy(s1) == -1 && semDestroy(s0) == 0)
-		print("OK 4: semDestroy e invalidacion posterior\n");
-	else
-		print("FAIL 4\n");
+		/* 1. Leer entrada del jugador de forma segura */
+		semWait(sem_mutex);
+		if (game_over) {
+			semSignal(sem_mutex);
+			break;
+		}
+		if (prev_y != player_y) {
+			draw_char(prev_y, 2, "\033[2;0m", ' ');
+			prev_y = player_y;
+		}
+		if (shoot_req) {
+			for (i = 0; i < MAX_BULLETS; i++) {
+				if (!bullets[i].active) {
+					bullets[i].active = 1;
+					bullets[i].x = 3;
+					bullets[i].y = prev_y;
+					break;
+				}
+			}
+			shoot_req = 0;
+		}
+		semSignal(sem_mutex);
 
-	/* 5. Llenar la tabla de semaforos (sin memoria/espacio) */
-	while (n < 40 && (ids[n] = semCreate(1)) != -1)
-		n++;
-	if (n > 0 && n < 40 && ids[n] == -1)
-		print("OK 5: limite de tabla controlado\n");
-	else
-		print("FAIL 5\n");
+		draw_char(prev_y, 2, "\033[10;0m", '>');
 
-	for (i = 0; i < n; i++)
-		semDestroy(ids[i]);
+		/* 2. Mover disparos hacia la derecha */
+		for (i = 0; i < MAX_BULLETS; i++) {
+			if (!bullets[i].active)
+				continue;
+			draw_char(bullets[i].y, bullets[i].x, "\033[2;0m", ' ');
+			bullets[i].x++;
+			if (bullets[i].x >= 78)
+				bullets[i].active = 0;
+			else
+				draw_char(bullets[i].y, bullets[i].x, "\033[14;0m", '-');
+		}
+
+		/* 3. Crear (malloc) y mover enemigos */
+		if (tick % 10 == 0) {
+			for (i = 0; i < MAX_ENEMIES; i++) {
+				if (enemies[i] == NULL) {
+					enemies[i] = (struct obj *)malloc(sizeof(struct obj));
+					if (enemies[i] != NULL) {
+						enemies[i]->x = 77;
+						enemies[i]->y = 1 + ((tick * 7 + i * 5) % 23);
+						enemies[i]->active = 1;
+					}
+					break;
+				}
+			}
+		}
+
+		if (tick % 3 == 0) {
+			for (i = 0; i < MAX_ENEMIES; i++) {
+				if (enemies[i] == NULL)
+					continue;
+				draw_char(enemies[i]->y, enemies[i]->x, "\033[2;0m", ' ');
+				enemies[i]->x--;
+				if (enemies[i]->x <= 1) {
+					free((char *)enemies[i]);
+					enemies[i] = NULL;
+				}
+			}
+		}
+
+		/* 4. Colisiones (enemigo-nave y bala-enemigo) */
+		for (i = 0; i < MAX_ENEMIES; i++) {
+			if (enemies[i] == NULL)
+				continue;
+
+			if (enemies[i]->x == 2 && enemies[i]->y == prev_y) {
+				semWait(sem_mutex);
+				game_over = 1;
+				semSignal(sem_mutex);
+			}
+
+			for (j = 0; j < MAX_BULLETS; j++) {
+				if (bullets[j].active &&
+				    bullets[j].y == enemies[i]->y &&
+				    bullets[j].x >= enemies[i]->x) {
+					draw_char(bullets[j].y, bullets[j].x, "\033[2;0m", ' ');
+					bullets[j].active = 0;
+					free((char *)enemies[i]);
+					enemies[i] = NULL;
+					score++;
+					itoa(score, sc);
+					gotoxy(0, 8);
+					print("\033[15;0m");
+					print(sc);
+					break;
+				}
+			}
+
+			if (enemies[i] != NULL)
+				draw_char(enemies[i]->y, enemies[i]->x, "\033[12;0m", '<');
+		}
+
+		tick++;
+		while (gettime() - t < FRAME_TICKS);
+	}
+
+	gotoxy(12, 24);
+	print("\033[12;0mGAME OVER! Pulsa una tecla para terminar.");
+
+	semWait(sem_done);
+	semDestroy(sem_mutex);
+	semDestroy(sem_done);
 
 	while (1);
 }
