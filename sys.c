@@ -318,6 +318,107 @@ int sys_read(void *params) {
   return done;
 }
 
+struct sem_create_params {
+  int initial_value;
+};
+
+struct sem_id_params {
+  int semid;
+};
+
+int sys_semCreate(void *params) {
+  struct sem_create_params p;
+  int i;
+
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
+
+  for (i = 0; i < MAX_SEMS; i++) {
+    if (!user_sems[i].used) {
+      user_sems[i].used = 1;
+      user_sems[i].count = p.initial_value;
+      user_sems[i].owner_tid = current()->TID;
+      INIT_LIST_HEAD(&user_sems[i].blocked);
+      return USER_SEM_BASE + i;
+    }
+  }
+  return -ENOMEM;
+}
+
+int sys_semWait(void *params) {
+  struct sem_id_params p;
+  int idx;
+  struct semaphore *s;
+
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
+
+  idx = p.semid - USER_SEM_BASE;
+  if (idx < 0 || idx >= MAX_SEMS || !user_sems[idx].used)
+    return -EINVAL;
+
+  s = &user_sems[idx];
+  s->count--;
+  if (s->count < 0) {
+    update_process_state_rr(current(), &s->blocked);
+    sched_next_rr();
+    if (!s->used)
+      return -EINVAL;
+  }
+  return 0;
+}
+
+int sys_semSignal(void *params)
+{
+	struct sem_id_params p;
+	int idx;
+	struct semaphore *s;
+
+	if (!access_ok(VERIFY_READ, params, sizeof(p)))
+		return -EFAULT;
+	copy_from_user(params, &p, sizeof(p));
+
+	idx = p.semid - USER_SEM_BASE;
+	if (idx < 0 || idx >= MAX_SEMS || !user_sems[idx].used)
+		return -EINVAL;
+
+	s = &user_sems[idx];
+	s->count++;
+	if (s->count <= 0 && !list_empty(&s->blocked)) {
+		struct task_struct *t = list_entry(list_first(&s->blocked), struct task_struct, list);
+		update_process_state_rr(t, &ready_queue);
+	}
+	return 0;
+}
+
+int sys_semDestroy(void *params)
+{
+	struct sem_id_params p;
+	int idx;
+	struct semaphore *s;
+
+	if (!access_ok(VERIFY_READ, params, sizeof(p)))
+		return -EFAULT;
+	copy_from_user(params, &p, sizeof(p));
+
+	idx = p.semid - USER_SEM_BASE;
+	if (idx < 0 || idx >= MAX_SEMS || !user_sems[idx].used)
+		return -EINVAL;
+
+	s = &user_sems[idx];
+	if (s->owner_tid != current()->TID)
+		return -EPERM;
+
+	s->used = 0;
+	while (!list_empty(&s->blocked)) {
+		struct task_struct *t = list_entry(list_first(&s->blocked), struct task_struct, list);
+		update_process_state_rr(t, &ready_queue);
+	}
+	return 0;
+}
+
 struct create_thread_params {
   void (*function)(void *arg);
   void *stack; /* top of the new thread's user stack */

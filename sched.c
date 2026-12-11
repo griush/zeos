@@ -127,7 +127,7 @@ void init_sems(void)
 	int i;
 	for (i = 0; i < MAX_SEMS; i++) {
 		user_sems[i].used = 0;
-		INIT_LIST_HEAD(&user_sems[i].blocked);
+		INIT_LIST_HEAD(&user_sems[i].blocked_threads);
 	}
 }
 
@@ -135,6 +135,7 @@ void init_sched()
 {
 	INIT_LIST_HEAD(&ready_queue);
 	global_quantum = 0;
+	init_sems();
 }
 
 void update_sched_data_rr(void)
@@ -157,28 +158,21 @@ void update_process_state_rr(struct task_struct *t, struct list_head *dst_queue)
 	if (t->PID == 0)
 		return;
 
+	if (t->state != ST_RUN)
+		list_del(&t->list);
+
 	if (dst_queue == NULL)
 	{
 		t->state = ST_RUN;
+		return;
+	}
 
-		/* assume it was in ready_queue */
-		list_del(&t->list);
-		return;
-	}
 	if (dst_queue == &ready_queue)
-	{
-		if (t->state == ST_BLOCKED)
-			return;
 		t->state = ST_READY;
-		list_add_tail(&t->list, dst_queue);
-		return;
-	}
-	if (dst_queue == &kbd_queue)
-	{
+	else 
 		t->state = ST_BLOCKED;
-		list_add_tail(&t->list, dst_queue);
-		return;
-	}
+
+	list_add_tail(&t->list, dst_queue);
 }
 
 void sched_next_rr(void)
@@ -224,7 +218,8 @@ void inner_task_switch(union task_union* new)
 
 	/* Update TSS and MSR to make it point to the new stack */
 	tss.esp0 = (DWord)&(new->stack[KERNEL_STACK_SIZE]);
-	set_cr3(nd);
+	if (current()->PID != new->task.PID)
+		set_cr3(nd);
 
 	// calls into kernel.S to save
 	switch_stack(&current()->kernel_esp, new->task.kernel_esp);

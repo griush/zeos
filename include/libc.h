@@ -29,6 +29,10 @@ void *malloc(int size);
 int  free(void *addr);
 int  create_thread(void (*function)(void *arg), void *stack, void *param);
 void exit_thread(void);
+int semCreate(int initial_value);
+int semWait(int semid);
+int semSignal(int semid);
+int semDestroy(int semid);
 
 /* errno is per thread, the kernel keeps it in the thread's task_struct */
 int  get_errno(void);

@@ -176,3 +176,80 @@ ENTRY(get_errno)
 	popl %ebx
 	popl %ebp
 	ret
+
+
+ENTRY(semCreate)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+
+	leal 8(%ebp), %ebx
+	movl $11, %eax          /* sys_semCreate */
+	int $0x93
+
+	popl %ebx
+	cmpl $0, %eax
+	jge semCreate_end
+	negl %eax
+	movl %eax, errno
+	movl $-1, %eax
+semCreate_end:
+	popl %ebp
+	ret
+
+ENTRY(semWait)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+
+	leal 8(%ebp), %ebx
+	movl $12, %eax          /* sys_semWait */
+	int $0x93
+
+	popl %ebx
+	cmpl $0, %eax
+	jge semWait_end
+	negl %eax
+	movl %eax, errno
+	movl $-1, %eax
+semWait_end:
+	popl %ebp
+	ret
+
+ENTRY(semSignal)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+
+	leal 8(%ebp), %ebx
+	movl $13, %eax          /* sys_semSignal */
+	int $0x93
+
+	popl %ebx
+	cmpl $0, %eax
+	jge semSignal_end
+	negl %eax
+	movl %eax, errno
+	movl $-1, %eax
+semSignal_end:
+	popl %ebp
+	ret
+
+ENTRY(semDestroy)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+
+	leal 8(%ebp), %ebx
+	movl $14, %eax          /* sys_semDestroy */
+	int $0x93
+
+	popl %ebx
+	cmpl $0, %eax
+	jge semDestroy_end
+	negl %eax
+	movl %eax, errno
+	movl $-1, %eax
+semDestroy_end:
+	popl %ebp
+	ret

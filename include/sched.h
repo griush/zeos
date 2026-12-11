@@ -17,7 +17,7 @@ struct semaphore {
 	int count;
 	int used; 		/* 0 = libre, 1 = ocupado */
 	int owner_tid;	/* TID del thread que lo creó */
-	struct list_head blocked; /* cola de threads bloqueados */
+	struct list_head blocked_threads; /* cola de threads bloqueados */
 };
 
 extern struct semaphore user_sems[MAX_SEMS];

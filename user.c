@@ -1,184 +1,89 @@
 #include <libc.h>
 
-char buff[24];
-int result;
+int s0, s1;
+int suma = 0;
+int err_destroy = 0;
 
-void hex_to_str(unsigned int val, char *buf) {
-  const char digits[] = "0123456789ABCDEF";
-  int i;
-  for (i = 7; i >= 0; i--) {
-    buf[i] = digits[val & 0xF];
-    val >>= 4;
-  }
-  buf[8] = '\0';
+void print(char *s)
+{
+	write(1, s, strlen(s));
 }
 
-int print(const char *msg) { return write(1, msg, strlen(msg)); }
-
-/* ---- threads test ---- */
-
-#define EBADF 9
-#define EFAULT 14
-
-int reader_done = 0;
-int step = 0;
-
-/* reads from the keyboard while main keeps working */
-void reader_thread(void *arg) {
-  char b[5];
-
-  print((char *)arg);
-  int n = read(b, 5);
-  print("[THREAD] Leido: ");
-  write(1, b, n);
-  print("\n");
-
-  reader_done = 1;
-  exit_thread();
+void hijo_sync(void *arg)
+{
+	int i;
+	for (i = 0; i < 10000; i++);
+	err_destroy = semDestroy(s0); /* Debe fallar (-1): no lo creo el */
+	semSignal(s0);                /* Despierta a main */
+	exit_thread();
 }
 
-void errno_thread(void *arg) {
-  write(5, "x", 1); /* fails with EBADF */
-  step = 1;
-  while (step != 2)
-    ; /* main fails with a different error */
-
-  if (errno == EBADF)
-    print("[THREAD] errno propio OK\n");
-  else
-    print("[THREAD] errno MAL\n");
-
-  step = 3;
-  exit_thread();
+void hijo_suma(void *arg)
+{
+	int i;
+	for (i = 0; i < 500; i++) {
+		semWait(s1);
+		suma++;
+		semSignal(s1);
+	}
+	semSignal(s0);
+	exit_thread();
 }
 
-void test_threads(void) {
-  /* stacks are never freed: a thread may still be using its stack
-   * inside exit_thread when main sees the flag */
-  char *stack1 = malloc(4096);
-  char *stack2 = malloc(4096);
+int __attribute__ ((__section__(".text.main")))
+  main(void)
+{
+	char *st1 = malloc(4096) + 4096;
+	char *st2 = malloc(4096) + 4096;
+	int ids[40];
+	int n = 0, i;
 
-  create_thread(reader_thread, stack1 + 4096,
-                "[THREAD] Escribe 5 caracteres:\n");
+	/* 1. IDs reservados (< 100000) o inexistentes */
+	if (semWait(0) == -1 && semWait(99999) == -1 &&
+	    semSignal(100000) == -1 && semDestroy(100000) == -1)
+		print("OK 1: IDs invalidos/reservados rechazados\n");
+	else
+		print("FAIL 1\n");
 
-  int last = gettime();
-  while (!reader_done) {
-    if (gettime() - last > 1000) {
-      print("[MAIN] sigo trabajando...\n");
-      last = gettime();
-    }
-  }
+	/* 2. Creacion (>= 100000), bloqueo/desbloqueo y permiso de semDestroy */
+	s0 = semCreate(0);
+	create_thread(hijo_sync, st1, NULL);
+	semWait(s0);
 
-  create_thread(errno_thread, stack2 + 4096, NULL);
-  while (step != 1)
-    ;
-  read(NULL, 1); /* fails with EFAULT */
-  step = 2;
-  while (step != 3)
-    ;
+	if (s0 >= 100000 && err_destroy == -1)
+		print("OK 2: semCreate, wait/signal y permiso destroy\n");
+	else
+		print("FAIL 2\n");
 
-  if (errno == EFAULT)
-    print("[MAIN] errno propio OK\n");
-  else
-    print("[MAIN] errno MAL\n");
-}
+	/* 3. Exclusion mutua (initial_value = 1) */
+	s1 = semCreate(1);
+	create_thread(hijo_suma, st1, NULL);
+	create_thread(hijo_suma, st2, NULL);
+	semWait(s0);
+	semWait(s0);
 
-/* ---- malloc test ---- */
+	if (suma == 1000)
+		print("OK 3: exclusion mutua correcta\n");
+	else
+		print("FAIL 3\n");
 
-void ok(int cond, char *msg) {
-  print(cond ? "[OK]  " : "[MAL] ");
-  print(msg);
-  print("\n");
-}
+	/* 4. Destruccion valida y uso posterior */
+	if (semDestroy(s1) == 0 && semWait(s1) == -1 && semSignal(s1) == -1 &&
+	    semDestroy(s1) == -1 && semDestroy(s0) == 0)
+		print("OK 4: semDestroy e invalidacion posterior\n");
+	else
+		print("FAIL 4\n");
 
-void test_malloc(void) {
-  char *a = malloc(10);
-  ok(a != NULL, "malloc(10)");
-  a[0] = 'x';
-  a[9] = 'y';
-  ok(a[0] == 'x' && a[9] == 'y', "escribir y leer en a");
+	/* 5. Llenar la tabla de semaforos (sin memoria/espacio) */
+	while (n < 40 && (ids[n] = semCreate(1)) != -1)
+		n++;
+	if (n > 0 && n < 40 && ids[n] == -1)
+		print("OK 5: limite de tabla controlado\n");
+	else
+		print("FAIL 5\n");
 
-  int f = fork();
-  if (f == 0) {
-    a[0] = 'b';
-    ok(a[0] == 'b', "MALLOC HIJO: a[0] == 'b'");
-    exit();
-  } else {
-    a[0] = 'c';
-    ok(a[0] == 'c', "MALLOC PADRE: a[0] == 'c'");
-  }
+	for (i = 0; i < n; i++)
+		semDestroy(ids[i]);
 
-  char *big = malloc(3 * 4096); /* more than one page */
-  ok(big != NULL, "malloc(3 paginas)");
-  big[0] = 1;
-  big[3 * 4096 - 1] = 2; /* touch first and last byte */
-  ok(big[0] == 1 && big[3 * 4096 - 1] == 2, "primer y ultimo byte de big");
-
-  ok(malloc(0) == NULL, "malloc(0) -> NULL");
-  ok(free(a + 1) < 0, "free de un puntero que no es de malloc falla");
-
-  ok(free(a) == 0, "free(a)");
-  char *c = malloc(10);
-  ok(c == a, "malloc reutiliza el hueco de a");
-
-  ok(free(big) == 0, "free(big)");
-  ok(free(c) == 0, "free(c)");
-}
-
-int __attribute__((__section__(".text.main"))) main(void) {
-  char buf[9];
-
-  test_malloc();
-  test_threads();
-
-  print("\nEscribe 5 caracteres por teclado para continuar:\n");
-
-  char read_buf[32];
-  int bytes_leidos = read(read_buf, 5);
-
-  if (bytes_leidos > 0) {
-    print("Has escrito: ");
-    write(1, read_buf, bytes_leidos);
-    print("\n");
-  } else {
-    print("Error en sys_read\n");
-  }
-
-  print("\nEjecutando fork()...\n");
-
-  int pid = fork();
-  if (pid < 0) {
-    print("Error al ejecutar fork()\n");
-  }
-
-  if (pid == 0) {
-    print("[HIJO] Esperando 3 teclas...\n");
-    char child_buf[10];
-    int ret_hijo = read(child_buf, 3);
-    if (ret_hijo > 0) {
-      print("[HIJO] Leido con exito: ");
-      write(1, child_buf, ret_hijo);
-      print("\n[HIJO] Finalizando...\n");
-    }
-    exit();
-  } else {
-    print("[PADRE] Esperando 3 teclas...\n");
-    char parent_buf[10];
-    int ret_padre = read(parent_buf, 3);
-    if (ret_padre > 0) {
-      print("[PADRE] Leido con exito: ");
-      write(1, parent_buf, ret_padre);
-      print("\n[PADRE] Finalizando...\n");
-    }
-  }
-
-  print("Type long buffer (70 chars): ");
-  char rd_buf2[70];
-  int b = read(rd_buf2, 70);
-  write(1, rd_buf2, b);
-  print("\n");
-
-  while (1) {
-    /* Bucle infinito final */
-  }
+	while (1);
 }
