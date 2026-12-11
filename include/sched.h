@@ -31,7 +31,6 @@ struct task_struct {
 	 * list_empty() means this is the only thread left */
 	struct list_head threads;
 
-	int errno;		/* error of this thread's last failed syscall */
 };
 
 union task_union {

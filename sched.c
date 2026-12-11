@@ -103,7 +103,6 @@ void init_task1(void)
 	init_p->task.PID = 1;
 	init_p->task.TID = 1;
 	INIT_LIST_HEAD(&init_p->task.threads);
-	init_p->task.errno = 0;
 	init_p->task.quantum = 10;
 	init_p->task.state = ST_RUN;
 	init_p->task.pending_chars = 0;

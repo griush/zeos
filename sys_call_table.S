@@ -11,7 +11,7 @@ ENTRY (sys_call_table)
 	.long sys_free       //6
 	.long sys_create_thread //7
 	.long sys_exit_thread   //8
-	.long sys_get_errno     //9
+	.long sys_ni_syscall //9
 	.long sys_gettime    //10
 	.long sys_ni_syscall //11
 	.long sys_ni_syscall //12

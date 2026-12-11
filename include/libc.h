@@ -30,8 +30,4 @@ int  free(void *addr);
 int  create_thread(void (*function)(void *arg), void *stack, void *param);
 void exit_thread(void);
 
-/* errno is per thread, the kernel keeps it in the thread's task_struct */
-int  get_errno(void);
-#define errno get_errno()
-
 #endif  /* __LIBC_H__ */

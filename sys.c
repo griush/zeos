@@ -29,11 +29,6 @@ int check_fd(int fd, int permissions) {
 
 int sys_ni_syscall() { return -ENOSYS; }
 
-/* called from entry.S when a syscall returns an error */
-void save_errno(int ret) { current()->errno = -ret; }
-
-int sys_get_errno(void) { return current()->errno; }
-
 /* Give the keyboard to the first waiting reader, if any. */
 static void kbd_hand_off(void) {
   if (list_empty(&kbd_queue)) {
@@ -111,6 +106,7 @@ void sys_exit_thread(void) {
 
   list_del(&t->threads);
 
+  /* not unmapped, like in sys_exit: we are still running on its stack */
   free_frame((unsigned int)t >> 12);
 
   sched_next_rr();
@@ -326,7 +322,7 @@ struct create_thread_params {
 
 int sys_create_thread(void *params) {
   struct create_thread_params p;
-  struct task_struct *parent = current();
+  struct task_struct *cur = current();
 
   if (!access_ok(VERIFY_READ, params, sizeof(p)))
     return -EFAULT;
@@ -345,16 +341,15 @@ int sys_create_thread(void *params) {
     return -ENOMEM;
 
   union task_union *thread = (union task_union *)(frame << 12);
-  set_ss_pag(get_PT(parent), frame, frame, 0);
+  set_ss_pag(get_PT(cur), frame, frame, 0);
 
   /* same process: PID, page directory and quantum come with the copy */
-  copy_data(parent, thread, sizeof(union task_union));
+  copy_data(cur, thread, sizeof(union task_union));
 
   thread->task.TID = next_tid++;
   thread->task.state = ST_READY;
   thread->task.pending_chars = 0;
-  thread->task.errno = 0;
-  list_add_tail(&thread->task.threads, &parent->threads);
+  list_add_tail(&thread->task.threads, &cur->threads);
 
   user_stack[0] = 0; /* return address: never used, it must call exit_thread */
   user_stack[1] = (DWord)p.param;
