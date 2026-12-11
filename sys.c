@@ -2,6 +2,7 @@
  * sys.c - Syscalls implementation
  */
 #include "include/buffer.h"
+#include "include/mm_address.h"
 #include <buffer.h>
 #include <devices.h>
 #include <errno.h>
@@ -40,7 +41,8 @@ static void kbd_hand_off(void) {
     return;
   }
   struct list_head *first_node = list_first(&kbd_queue);
-  struct task_struct *next_task = list_entry(first_node, struct task_struct, list);
+  struct task_struct *next_task =
+      list_entry(first_node, struct task_struct, list);
   kbd_owner = next_task;
   list_del(first_node);
   next_task->state = ST_READY;
@@ -101,7 +103,6 @@ void sys_exit(void) {
   sched_next_rr();
 }
 
-/* Ends the current thread. The last thread ends the whole process. */
 void sys_exit_thread(void) {
   struct task_struct *t = current();
 
@@ -110,7 +111,6 @@ void sys_exit_thread(void) {
 
   list_del(&t->threads);
 
-  /* keep its frame mapped: we still run on its stack (see sys_exit) */
   free_frame((unsigned int)t >> 12);
 
   sched_next_rr();
@@ -360,8 +360,8 @@ int sys_create_thread(void *params) {
   user_stack[1] = (DWord)p.param;
 
   /* return to user mode at function, on the new user stack */
-  thread->stack[KERNEL_STACK_SIZE - 5] = (DWord)p.function;  /* user eip */
-  thread->stack[KERNEL_STACK_SIZE - 2] = (DWord)user_stack;  /* user esp */
+  thread->stack[KERNEL_STACK_SIZE - 5] = (DWord)p.function; /* user eip */
+  thread->stack[KERNEL_STACK_SIZE - 2] = (DWord)user_stack; /* user esp */
 
   /* first task_switch returns through ret_from_fork, like fork's child */
   thread->stack[KERNEL_STACK_SIZE - 17] = (DWord)ret_from_fork;
@@ -383,34 +383,48 @@ struct malloc_params {
 
 int sys_malloc(void *params) {
   struct malloc_params p;
-  int idx;
+  int idx, i;
 
   if (!access_ok(VERIFY_READ, params, sizeof(p)))
     return -EFAULT;
   copy_from_user(params, &p, sizeof(p));
 
-  if (p.size <= 0 || p.size > PAGE_SIZE)
+  if (p.size <= 0)
     return -EINVAL;
+  int n = (p.size + sizeof(int) + PAGE_SIZE - 1) / PAGE_SIZE;
 
   page_table_entry *usr_pt = get_user_PT(current());
 
-  for (idx = HEAP_FIRST_PAG; idx < HEAP_LAST_PAG; idx++)
-    if (!usr_pt[idx].bits.present)
+  for (idx = HEAP_FIRST_PAG; idx + n <= HEAP_LAST_PAG; idx++) {
+    for (i = 0; i < n && !usr_pt[idx + i].bits.present; i++)
+      ;
+    if (i == n)
       break;
-  if (idx == HEAP_LAST_PAG)
+    idx += i;
+  }
+  if (idx + n > HEAP_LAST_PAG)
     return -ENOMEM;
 
-  int frame = alloc_frame();
-  if (frame == -1)
-    return -ENOMEM;
-
-  set_ss_pag(usr_pt, idx, frame, 1);
+  for (i = 0; i < n; i++) {
+    int frame = alloc_frame();
+    /* rollback */
+    if (frame == -1) {
+      while (--i >= 0) {
+        free_frame(get_frame(usr_pt, idx + i));
+        del_ss_pag(usr_pt, idx + i);
+      }
+      return -ENOMEM;
+    }
+    set_ss_pag(usr_pt, idx + i, frame, 1);
+  }
 
   DWord *page = (DWord *)USER_PAG_ADDR(idx);
-  for (int i = 0; i < PAGE_SIZE / sizeof(DWord); i++)
+  for (i = 0; i < n * PAGE_SIZE / sizeof(DWord); i++)
     page[i] = 0;
 
-  return (int)page;
+  int *block = (int *)page;
+  block[0] = p.size;
+  return (int)(block + 1);
 }
 
 struct free_params {
@@ -419,16 +433,15 @@ struct free_params {
 
 int sys_free(void *params) {
   struct free_params p;
+  int i;
 
   if (!access_ok(VERIFY_READ, params, sizeof(p)))
     return -EFAULT;
   copy_from_user(params, &p, sizeof(p));
 
-  unsigned int addr = (unsigned int)p.addr;
-  /* unsigned: an address below the user area wraps to a huge index */
+  unsigned int addr = (unsigned int)p.addr - sizeof(int);
   unsigned int idx = USER_ADDR_PAG(addr);
 
-  /* only page-aligned addresses inside the heap that malloc returned */
   if (addr & (PAGE_SIZE - 1))
     return -EINVAL;
   if (idx < HEAP_FIRST_PAG || idx >= HEAP_LAST_PAG)
@@ -439,9 +452,19 @@ int sys_free(void *params) {
   if (!usr_pt[idx].bits.present)
     return -EINVAL;
 
-  free_frame(get_frame(usr_pt, idx));
-  del_ss_pag(usr_pt, idx);
-  set_cr3(get_DIR(current())); /* flush TLB */
+  int size = *(int *)addr;
+  if (size <= 0 || size > (HEAP_LAST_PAG - idx) * PAGE_SIZE - sizeof(int))
+    return -EINVAL;
+  int n = (size + sizeof(int) + PAGE_SIZE - 1) / PAGE_SIZE;
 
+  for (i = 0; i < n; i++)
+    if (!usr_pt[idx + i].bits.present)
+      return -EINVAL;
+
+  for (i = 0; i < n; i++) {
+    free_frame(get_frame(usr_pt, idx + i));
+    del_ss_pag(usr_pt, idx + i);
+  }
+  set_cr3(get_DIR(current())); /* flush TLB */
   return 0;
 }
