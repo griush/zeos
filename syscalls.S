@@ -1,7 +1,5 @@
 #include <asm.h>
 
-.globl errno
-
 ENTRY(exit)
 	pushl %ebp
 	movl %esp, %ebp
@@ -28,8 +26,6 @@ ENTRY(fork)
 	popl %ebx
 	cmpl $0, %eax
 	jge fork_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 fork_end:
 	popl %ebp
@@ -47,8 +43,6 @@ ENTRY(read)
 	popl %ebx
 	cmpl $0, %eax
 	jge read_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 read_end:
 	popl %ebp
@@ -66,8 +60,6 @@ ENTRY(write)
 	popl %ebx
 	cmpl $0, %eax
 	jge write_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 write_end:
 	popl %ebp
@@ -85,8 +77,6 @@ ENTRY(gettime)
 	popl %ebx
 	cmpl $0, %eax
 	jge gettime_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 gettime_end:
 	popl %ebp
@@ -104,8 +94,6 @@ ENTRY(getpid)
 	popl %ebx
 	cmpl $0, %eax
 	jge getpid_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 getpid_end:
 	popl %ebp
@@ -123,8 +111,6 @@ ENTRY(malloc)
 	popl %ebx
 	cmpl $0, %eax
 	jge malloc_end
-	negl %eax
-	movl %eax, errno
 	movl $0, %eax           /* NULL on error */
 malloc_end:
 	popl %ebp
@@ -142,9 +128,51 @@ ENTRY(free)
 	popl %ebx
 	cmpl $0, %eax
 	jge free_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 free_end:
+	popl %ebp
+	ret
+
+ENTRY(create_thread)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+ 
+	leal 8(%ebp), %ebx
+	movl $7, %eax           /* sys_create_thread */
+	int $0x93
+ 
+	popl %ebx
+	cmpl $0, %eax
+	jge create_thread_end
+	movl $-1, %eax
+create_thread_end:
+	popl %ebp
+	ret
+
+ENTRY(exit_thread)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+ 
+	leal 8(%ebp), %ebx
+	movl $8, %eax           /* sys_exit_thread */
+	int $0x93
+ 
+	/* does not return */
+	popl %ebx
+	popl %ebp
+	ret
+
+ENTRY(get_errno)
+	pushl %ebp
+	movl %esp, %ebp
+	pushl %ebx
+ 
+	leal 8(%ebp), %ebx
+	movl $9, %eax           /* sys_get_errno */
+	int $0x93
+ 
+	popl %ebx
 	popl %ebp
 	ret

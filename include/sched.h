@@ -15,6 +15,7 @@ enum state_t { ST_RUN, ST_READY, ST_BLOCKED };
 
 struct task_struct {
 	int PID;			/* Process ID. This MUST be the first field of the struct. */
+	int TID;			/* Thread ID, unique in the whole system */
 	int remaining_quantum;          /* quantum that is left in the process */
 	int quantum;			/* the qtt in resets to/starts with */
 	enum state_t state;
@@ -25,6 +26,12 @@ struct task_struct {
 	struct list_head list;
 
 	int pending_chars;	/* chars still needed by a blocked sys_read */
+
+	/* ring with the other threads of the same process (no list head):
+	 * list_empty() means this is the only thread left */
+	struct list_head threads;
+
+	int errno;		/* error of this thread's last failed syscall */
 };
 
 union task_union {

@@ -61,6 +61,8 @@ void init_idle(void)
 
 	// 6)
 	idle_p->task.PID = 0;
+	idle_p->task.TID = 0;
+	INIT_LIST_HEAD(&idle_p->task.threads);
 	idle_p->task.quantum = 5;
 	idle_p->task.pending_chars = 0;
 
@@ -99,6 +101,9 @@ void init_task1(void)
 
 	// 4)
 	init_p->task.PID = 1;
+	init_p->task.TID = 1;
+	INIT_LIST_HEAD(&init_p->task.threads);
+	init_p->task.errno = 0;
 	init_p->task.quantum = 10;
 	init_p->task.state = ST_RUN;
 	init_p->task.pending_chars = 0;

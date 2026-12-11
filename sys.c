@@ -28,9 +28,44 @@ int check_fd(int fd, int permissions) {
 
 int sys_ni_syscall() { return -ENOSYS; }
 
+/* called from entry.S when a syscall returns an error */
+void save_errno(int ret) { current()->errno = -ret; }
+
+int sys_get_errno(void) { return current()->errno; }
+
+/* Give the keyboard to the first waiting reader, if any. */
+static void kbd_hand_off(void) {
+  if (list_empty(&kbd_queue)) {
+    kbd_owner = NULL;
+    return;
+  }
+  struct list_head *first_node = list_first(&kbd_queue);
+  struct task_struct *next_task = list_entry(first_node, struct task_struct, list);
+  kbd_owner = next_task;
+  list_del(first_node);
+  next_task->state = ST_READY;
+  list_add_tail(&next_task->list, &ready_queue);
+}
+
+static void kill_thread(struct task_struct *t) {
+  unsigned int t_frame = (unsigned int)t >> 12;
+
+  list_del(&t->list);
+  if (t == kbd_owner)
+    kbd_hand_off();
+
+  del_ss_pag(get_PT(t), t_frame);
+  free_frame(t_frame);
+}
+
 void sys_exit(void) {
   struct task_struct *p = current();
   unsigned int p_frame = (unsigned int)p >> 12;
+
+  struct list_head *pos, *n;
+  list_for_each_safe(pos, n, &p->threads) {
+    kill_thread(list_entry(pos, struct task_struct, threads));
+  }
 
   page_table_entry *pdir = get_DIR(p);
   page_table_entry *sys_pt = get_PT(p);
@@ -66,7 +101,23 @@ void sys_exit(void) {
   sched_next_rr();
 }
 
+/* Ends the current thread. The last thread ends the whole process. */
+void sys_exit_thread(void) {
+  struct task_struct *t = current();
+
+  if (list_empty(&t->threads))
+    sys_exit(); /* does not return */
+
+  list_del(&t->threads);
+
+  /* keep its frame mapped: we still run on its stack (see sys_exit) */
+  free_frame((unsigned int)t >> 12);
+
+  sched_next_rr();
+}
+
 static int next_pid = 2;
+static int next_tid = 2;
 
 /* in entry.S */
 extern void ret_from_fork(void);
@@ -155,6 +206,8 @@ int sys_fork(void) {
   copy_data(parent, child, sizeof(union task_union));
 
   child->task.PID = next_pid++;
+  child->task.TID = next_tid++;
+  INIT_LIST_HEAD(&child->task.threads);
   child->task.quantum = parent->quantum;
   child->task.state = ST_READY;
   child->task.pending_chars = 0;
@@ -261,18 +314,63 @@ int sys_read(void *params) {
 
   current()->pending_chars = 0;
 
-  /* hand the keyboard to the next reader, if any */
-  if (!list_empty(&kbd_queue)) {
-    struct list_head *first_node = list_first(&kbd_queue);
-    struct task_struct *next_task = list_entry(first_node, struct task_struct, list);
-    kbd_owner = next_task;
-    list_del(first_node);
-    next_task->state = ST_READY;
-    list_add_tail(&next_task->list, &ready_queue);
-  } else {
-    kbd_owner = NULL;
-  }
+  kbd_hand_off();
   return done;
+}
+
+struct create_thread_params {
+  void (*function)(void *arg);
+  void *stack; /* top of the new thread's user stack */
+  void *param;
+};
+
+int sys_create_thread(void *params) {
+  struct create_thread_params p;
+  struct task_struct *parent = current();
+
+  if (!access_ok(VERIFY_READ, params, sizeof(p)))
+    return -EFAULT;
+  copy_from_user(params, &p, sizeof(p));
+
+  if (p.function == NULL)
+    return -EFAULT;
+
+  /* activation frame of function(param): return address and param */
+  DWord *user_stack = (DWord *)p.stack - 2;
+  if (!access_ok(VERIFY_WRITE, user_stack, 2 * sizeof(DWord)))
+    return -EFAULT;
+
+  int frame = alloc_frame();
+  if (frame == -1)
+    return -ENOMEM;
+
+  union task_union *thread = (union task_union *)(frame << 12);
+  set_ss_pag(get_PT(parent), frame, frame, 0);
+
+  /* same process: PID, page directory and quantum come with the copy */
+  copy_data(parent, thread, sizeof(union task_union));
+
+  thread->task.TID = next_tid++;
+  thread->task.state = ST_READY;
+  thread->task.pending_chars = 0;
+  thread->task.errno = 0;
+  list_add_tail(&thread->task.threads, &parent->threads);
+
+  user_stack[0] = 0; /* return address: never used, it must call exit_thread */
+  user_stack[1] = (DWord)p.param;
+
+  /* return to user mode at function, on the new user stack */
+  thread->stack[KERNEL_STACK_SIZE - 5] = (DWord)p.function;  /* user eip */
+  thread->stack[KERNEL_STACK_SIZE - 2] = (DWord)user_stack;  /* user esp */
+
+  /* first task_switch returns through ret_from_fork, like fork's child */
+  thread->stack[KERNEL_STACK_SIZE - 17] = (DWord)ret_from_fork;
+  thread->stack[KERNEL_STACK_SIZE - 18] = 0; /* fake ebp */
+  thread->task.kernel_esp = (DWord)&thread->stack[KERNEL_STACK_SIZE - 18];
+
+  list_add_tail(&thread->task.list, &ready_queue);
+
+  return thread->task.TID;
 }
 
 int sys_gettime(void) { return zeos_ticks; }

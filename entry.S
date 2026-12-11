@@ -108,6 +108,12 @@ ENTRY(system_call_handler)
 sys_err:
 	movl $-ENOSYS, %eax
 sys_fin:
+	cmpl $0, %eax
+	jge sys_ret
+	pushl %eax                      /* error: save it in current()->errno */
+	call save_errno
+	popl %eax
+sys_ret:
 	movl %eax, 0x18(%esp)
 	RESTORE_ALL
 	iret
