@@ -177,7 +177,6 @@ ENTRY(get_errno)
 	popl %ebp
 	ret
 
-
 ENTRY(semCreate)
 	pushl %ebp
 	movl %esp, %ebp
@@ -190,8 +189,6 @@ ENTRY(semCreate)
 	popl %ebx
 	cmpl $0, %eax
 	jge semCreate_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 semCreate_end:
 	popl %ebp
@@ -209,8 +206,6 @@ ENTRY(semWait)
 	popl %ebx
 	cmpl $0, %eax
 	jge semWait_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 semWait_end:
 	popl %ebp
@@ -228,8 +223,6 @@ ENTRY(semSignal)
 	popl %ebx
 	cmpl $0, %eax
 	jge semSignal_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 semSignal_end:
 	popl %ebp
@@ -247,8 +240,6 @@ ENTRY(semDestroy)
 	popl %ebx
 	cmpl $0, %eax
 	jge semDestroy_end
-	negl %eax
-	movl %eax, errno
 	movl $-1, %eax
 semDestroy_end:
 	popl %ebp
