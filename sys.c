@@ -339,7 +339,7 @@ int sys_semCreate(void *params) {
       user_sems[i].used = 1;
       user_sems[i].count = p.initial_value;
       user_sems[i].owner_tid = current()->TID;
-      INIT_LIST_HEAD(&user_sems[i].blocked);
+      INIT_LIST_HEAD(&user_sems[i].blocked_threads);
       return USER_SEM_BASE + i;
     }
   }
@@ -362,7 +362,7 @@ int sys_semWait(void *params) {
   s = &user_sems[idx];
   s->count--;
   if (s->count < 0) {
-    update_process_state_rr(current(), &s->blocked);
+    update_process_state_rr(current(), &s->blocked_threads);
     sched_next_rr();
     if (!s->used)
       return -EINVAL;
@@ -386,8 +386,8 @@ int sys_semSignal(void *params)
 
 	s = &user_sems[idx];
 	s->count++;
-	if (s->count <= 0 && !list_empty(&s->blocked)) {
-		struct task_struct *t = list_entry(list_first(&s->blocked), struct task_struct, list);
+	if (s->count <= 0 && !list_empty(&s->blocked_threads)) {
+		struct task_struct *t = list_entry(list_first(&s->blocked_threads), struct task_struct, list);
 		update_process_state_rr(t, &ready_queue);
 	}
 	return 0;
@@ -412,8 +412,8 @@ int sys_semDestroy(void *params)
 		return -EPERM;
 
 	s->used = 0;
-	while (!list_empty(&s->blocked)) {
-		struct task_struct *t = list_entry(list_first(&s->blocked), struct task_struct, list);
+	while (!list_empty(&s->blocked_threads)) {
+		struct task_struct *t = list_entry(list_first(&s->blocked_threads), struct task_struct, list);
 		update_process_state_rr(t, &ready_queue);
 	}
 	return 0;
